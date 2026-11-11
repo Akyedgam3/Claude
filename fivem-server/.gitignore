@@ -1,0 +1,10 @@
+# ملفات تُنزَّل أو تُنشأ عند التشغيل (لا تُرفع إلى Git)
+/server/
+/mariadb/
+/.cache/
+/cache/
+/db/
+/license.cfg
+/resources/\[cfx-default\]/
+/resources/\[standalone\]/oxmysql/
+*.log
