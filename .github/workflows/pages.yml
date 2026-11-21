@@ -1,9 +1,9 @@
-name: Deploy Ziad Center
+name: Deploy sites (Ziad Center + Velmora)
 # GitHub: Settings -> Pages -> Source = "GitHub Actions"
 on:
   push:
     branches: [main, master, 'ccr-**']
-    paths: ['ziad-center/**', '.github/workflows/pages.yml']
+    paths: ['ziad-center/**', 'velmora/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: ziad-center/package-lock.json }
+        with: { node-version: 22, cache: npm, cache-dependency-path: '*/package-lock.json' }
       - name: Build
         working-directory: ziad-center
         env:
@@ -31,6 +31,20 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Build Velmora
+        working-directory: velmora
+        env:
+          VITE_BASE: ./
+          VITE_HASH: '1'
+          # اتركها فارغة = وضع العرض. ضع قيم Firebase في Settings → Variables لتشغيل النظام الحقيقي
+          VITE_FB_API_KEY: ${{ vars.VELMORA_FB_API_KEY }}
+          VITE_FB_AUTH_DOMAIN: ${{ vars.VELMORA_FB_AUTH_DOMAIN }}
+          VITE_FB_PROJECT_ID: ${{ vars.VELMORA_FB_PROJECT_ID }}
+          VITE_FB_APP_ID: ${{ vars.VELMORA_FB_APP_ID }}
+        run: |
+          npm ci
+          npm run build
+          cp -r dist ../ziad-center/dist/velmora
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: { path: ziad-center/dist }

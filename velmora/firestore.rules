@@ -1,0 +1,57 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(db)/documents/users/$(request.auth.uid)).data; }
+    function role() { return me().role; }
+    function active() { return me().get('active', true) != false; }
+    function staff() { return signedIn() && active() && role() in ['admin', 'manager', 'accountant', 'staff']; }
+    function admin() { return signedIn() && active() && role() == 'admin'; }
+    function manager() { return signedIn() && active() && role() in ['admin', 'manager']; }
+    function fin() { return signedIn() && active() && role() in ['admin', 'manager', 'accountant']; }
+    function ops() { return signedIn() && active() && role() in ['admin', 'manager', 'staff']; }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || staff());
+      // التسجيل الذاتي = زبون فقط
+      allow create: if signedIn() && request.auth.uid == uid && request.resource.data.role == 'customer';
+      // المدير/المشرف ينشئ حسابات الوكلاء والجملة (عبر تطبيق ثانوي)
+      allow create: if manager() && request.resource.data.role in ['agent', 'wholesale', 'distributor'];
+      // المستخدم يعدّل بياناته فقط، لا الدور ولا الائتمان؛ المشرف يعدّل الشركاء؛ المدير كل شيء
+      allow update: if admin()
+        || (manager() && resource.data.role in ['customer', 'agent', 'wholesale', 'distributor'] && request.resource.data.role in ['customer', 'agent', 'wholesale', 'distributor'])
+        || (request.auth.uid == uid && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'creditLimit', 'extraDiscount', 'active', 'email', 'createdBy']))
+        || (request.auth.uid == uid && request.resource.data.role == 'admin' && getAfter(/databases/$(db)/documents/config/owner).data.uid == request.auth.uid);
+      allow delete: if admin();
+    }
+    // أول مستخدم يفتح /setup يحجز ملكية المتجر مرة واحدة
+    match /config/owner {
+      allow read: if true;
+      allow create: if signedIn() && !exists(/databases/$(db)/documents/config/owner) && request.resource.data.uid == request.auth.uid;
+    }
+    match /settings/{d} { allow read: if true; allow write: if admin() || (signedIn() && get(/databases/$(db)/documents/config/owner).data.uid == request.auth.uid); }
+    match /products/{d} { allow read: if true; allow write: if ops() || (signedIn() && get(/databases/$(db)/documents/config/owner).data.uid == request.auth.uid); }
+
+    match /orders/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || staff());
+      // الطلب الجديد: لصاحبه، بفئته الحقيقية، غير مدفوع وبحالة new
+      allow create: if signedIn() && active() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.tier == role()
+        && request.resource.data.status == 'new' && request.resource.data.payment.status == 'unpaid' && request.resource.data.payment.paid == 0
+        && (request.resource.data.payment.method != 'credit' || role() in ['agent', 'wholesale', 'distributor']);
+      allow update: if fin()
+        || (ops() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'history', 'tracking', 'stockApplied']));
+      allow delete: if admin();
+    }
+    // دفتر اليومية: للمحاسبة، والشريك يرى دفعاته فقط
+    match /ledger/{id} {
+      allow read: if fin() || (signedIn() && resource.data.partnerUid == request.auth.uid);
+      allow write: if fin();
+    }
+    match /inquiries/{id} {
+      allow create: if request.resource.data.status == 'open' && request.resource.data.message is string && request.resource.data.message.size() < 5000;
+      allow read, update: if staff();
+      allow delete: if admin();
+    }
+  }
+}
